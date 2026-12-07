@@ -4,9 +4,10 @@ A static, installable web app for personal training and health tracking. **This
 repository contains no personal data and never will** — it is public, and is
 published with GitHub Pages.
 
-All data lives in a separate **private** repository. The app reads and writes it
+Saved records live in a separate **private** repository. The app reads and writes them
 through the GitHub Contents API using a fine-grained personal access token that
 the user pastes in on first run and which never leaves their browser.
+Unfinished workout drafts also stay on the device until finished or discarded.
 
 ## Why it is built this way
 
@@ -44,6 +45,7 @@ js/
   format.js             canonical JSON serialiser — MIRRORS the data repo's validate.mjs
   schema.js             client-side validation, mirrors the data repo's rules
   store.js              registries, year shards, all mutations
+  workout-draft.js       device-local unfinished workouts, scoped to the data repo
   stats.js              aggregation and summary statistics
   chart.js              dependency-free SVG line charts
   ui.js                 toasts, modal, small helpers
@@ -61,6 +63,29 @@ js/
   to freshly fetched content rather than overwriting it.
 - **The service worker must not cache `api.github.com`.** Personal data must not
   sit in a browser cache, and a stale reading shown to a doctor is a real harm.
+
+## Workout drafts
+
+Today starts with a compact exercise overview and opens one exercise at a time.
+Every input and structural edit is synchronously saved to localStorage, including
+partially typed numbers and the open exercise. Drafts are separate from completed
+sessions; no GitHub write happens until Finish workout / Save changes succeeds.
+
+Drafts are versioned and scoped by repository owner, name and branch. Each date
+and explicit historical edit gets its own slot, so changing dates or correcting
+an older workout does not overwrite another unfinished workout. A successful
+save or an explicit discard removes that draft. Failed saves keep it for retry;
+storage failures are reported on screen rather than claiming the draft is safe.
+
+The saved draft includes exercise names/equipment and rotation-day labels, so
+the workout can reopen when the data API is unreachable. This fallback permits
+continuing the existing draft; finishing and loading another date require a
+connection. It never caches health readings or GitHub API responses, never
+marks offline registries as loaded, and does not bypass the token gate.
+
+These unfinished records are local to the browser/PWA and survive removing the
+token. They are not a cross-device backup, and clearing site storage removes
+them. They never enter this public repository.
 
 ## Running locally
 
@@ -86,4 +111,7 @@ npm test
   the data repo's CI, so run it locally before changing anything about formatting.
 - `test/views.test.mjs` — every view rendered and interacted with under jsdom,
   against a fake GitHub, so `store.js` and `github.js` run for real.
+- `test/workout.test.mjs` — draft recovery after a fresh module load, mobile
+  accordion behavior, separate dates/edits, failed saves, unavailable storage,
+  and offline startup with a saved workout.
 

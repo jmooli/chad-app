@@ -11,21 +11,107 @@ import { state, loadYears, saveSession, replaceSession, suggestSets, exerciseNam
 import { validateSession } from '../schema.js';
 import { esc, toast, setBusy, on, numOrUndef, intOrUndef, confirmAction, pickExercise } from '../ui.js';
 import { fmtDate } from '../stats.js';
+import { loadWorkoutDraft, saveWorkoutDraft, deleteWorkoutDraft, workoutDraftKey } from '../workout-draft.js';
 
 let draft = null;
 let editing = null; // the original record, when editing an existing session
 let autoLoaded = false; // editing because Today picked up the day's session itself
+let draftId = null;
+let scope = null;
+let localStatus = 'idle';
+let saving = false;
+let draftContext = null;
+let removeKeyboardListener = null;
+
+function checkScope() {
+  const key = workoutDraftKey();
+  if (scope === key) return;
+  scope = key;
+  draft = editing = draftId = null;
+  autoLoaded = false;
+  draftContext = null;
+  localStatus = 'idle';
+}
+
+function restoreDraft(id) {
+  try {
+    const saved = loadWorkoutDraft(id);
+    if (!saved) return false;
+    ({ draft, editing, autoLoaded } = saved);
+    draftId = saved.id;
+    draftContext = saved.context;
+    localStatus = 'saved';
+    return true;
+  } catch {
+    localStatus = 'error';
+    return false;
+  }
+}
+
+function persistDraft() {
+  if (!draft || saving) return;
+  try {
+    // Only the exercise names/equipment and day labels needed to resume this
+    // form offline. Health readings and remote API responses are never cached.
+    draftContext = {
+      exercises: [...state.exercises.values()].map(({ id, name, equipment }) => ({ id, name, equipment })),
+      sources: [...state.sources.keys()],
+      days: Object.keys(state.plan?.days || {}),
+    };
+    saveWorkoutDraft(draftId, { draft, editing, autoLoaded, context: draftContext });
+    localStatus = 'saved';
+  } catch {
+    localStatus = 'error';
+  }
+}
+
+/** A network failure must not make an already saved draft inaccessible. */
+export function renderSavedWorkout(root, ctx) {
+  checkScope();
+  if (!draft && !restoreDraft()) return false;
+  if (!Array.isArray(draftContext?.exercises) || !Array.isArray(draftContext?.sources)
+    || !Array.isArray(draftContext?.days)) return false;
+  state.exercises = new Map(draftContext.exercises.map((ex) => [ex.id, ex]));
+  state.sources = new Map(draftContext.sources.map((id) => [id, { id }]));
+  // Keep the registries marked unloaded. Retry always fetches current data.
+  state.loaded = false;
+  state.plan = { days: Object.fromEntries(draftContext.days.map((day) => [day, { exercises: [] }])) };
+  paint(root, { ...ctx, offline: true });
+  return true;
+}
+
+function updateDraftStatus(root) {
+  const el = root.querySelector('#draft-status');
+  if (!el) return;
+  const status = saving ? 'saving' : localStatus;
+  el.dataset.state = status;
+  const message = status === 'saving' ? 'Saving to your log…'
+    : status === 'error' ? 'Draft not saved on this phone. Keep this app open.'
+      : status === 'saved' ? 'Draft saved on this phone' : 'Changes save on this phone';
+  if (el.textContent !== message) el.textContent = message;
+}
 
 /** Called from the Log view: open an existing session for correction. */
 export function loadForEdit(session) {
+  checkScope();
+  const id = `edit:${JSON.stringify(session)}`;
+  if (restoreDraft(id)) return;
   editing = session;
   autoLoaded = false;
   draft = draftFromSession(session);
+  draftId = id;
+  localStatus = 'idle';
 }
 
 export default async function renderToday(root, { navigate, handleError }) {
+  checkScope();
+  if (!draft) restoreDraft() || restoreDraft(`date:${todayISO()}`);
   const year = new Date().getFullYear();
   await loadYears(year - 1, year);
+  if (draft) {
+    const draftYear = Number(draft.date.slice(0, 4));
+    await loadYears(draftYear, draftYear);
+  }
 
   if (!draft) initDraftForDate(todayISO());
   paint(root, { navigate, handleError });
@@ -44,6 +130,8 @@ const importedSessionsFor = (date) => allSessions().filter((s) => s.date === dat
  * draft from the plan.
  */
 function initDraftForDate(date) {
+  draftId = `date:${date}`;
+  localStatus = 'idle';
   const logged = manualSessionsFor(date);
   if (logged.length) {
     editing = logged[logged.length - 1];
@@ -83,6 +171,7 @@ function cardFromPlan(entry, day) {
   const mode = modeFor(entry.ex);
   return {
     ex: entry.ex,
+    collapsed: true,
     target: `${entry.sets} × ${repRange(entry.reps)}`,
     increment: entry.increment_kg,
     warmup: entry.warmup,
@@ -157,6 +246,7 @@ function cardFromTarget(te) {
   const mode = modeFor(te.ex);
   return {
     ex: te.ex,
+    collapsed: true,
     fromTarget: true,
     target: `${te.sets} × ${te.reps}${te.kg !== undefined ? ` @ ${te.kg} kg` : ''}`,
     note: te.note,
@@ -177,6 +267,7 @@ function draftFromSession(s) {
     notes: s.notes ?? '',
     cards: s.exercises.map((e) => ({
       ex: e.ex,
+      collapsed: true,
       target: null,
       basis: 'as logged',
       prevDate: null,
@@ -219,51 +310,73 @@ function targetsBannerHTML() {
 
 function paint(root, ctx) {
   const letters = state.plan ? Object.keys(state.plan.days) : [];
+  if (!letters.includes(draft.day) && draft.day !== 'X') letters.push(draft.day);
   const planned = planEntriesFor(draft.day);
   const imported = importedSessionsFor(draft.date);
+  const guidance = ctx.offline ? '' : targetsBannerHTML();
+  const active = draft.cards.findIndex((c) => !c.collapsed);
 
   root.innerHTML = `
     <section class="today">
-      <div class="head-row">
-        <h1>${editing && !autoLoaded ? 'Edit session' : 'Today'}</h1>
-        <div class="head-controls">
-          <input type="date" id="date" value="${esc(draft.date)}" aria-label="Session date">
-          <select id="day" aria-label="Rotation day">
-            ${letters.map((l) => `<option value="${esc(l)}" ${l === draft.day ? 'selected' : ''}>Day ${esc(l)}</option>`).join('')}
-            <option value="X" ${draft.day === 'X' ? 'selected' : ''}>Off-plan</option>
-          </select>
+      <div class="workout-heading">
+        <div>
+          <p class="workout-eyebrow">${draft.day === 'X' ? 'Off-plan training' : `Training / Day ${esc(draft.day)}`}</p>
+          <h1>${editing && !autoLoaded ? 'Edit session' : draft.date === todayISO() ? 'Today' : 'Your workout'}</h1>
+          <p class="workout-date">${esc(fmtDate(draft.date))}${draft.date !== todayISO() && localStatus === 'saved' ? ' · Saved draft' : ''}</p>
+        </div>
+        <div class="workout-count">
+          <strong>${draft.cards.length}</strong><span>${draft.cards.length === 1 ? 'exercise' : 'exercises'}</span>
         </div>
       </div>
 
-      ${targetsBannerHTML()}
-      ${editing && !autoLoaded ? `<p class="notice">Correcting the session logged on ${esc(fmtDate(editing.date))}. Saving replaces it in one commit.</p>` : ''}
-      ${autoLoaded ? `<p class="notice">Continuing the session logged for ${esc(fmtDate(draft.date))} (day ${esc(editing.day)}). Add to it freely — saving updates it in one commit.</p>` : ''}
-      ${imported.length ? `<p class="notice notice-muted">${imported.length} imported ${imported.length === 1 ? 'activity' : 'activities'} (${esc(imported[0].src)}) ${imported.length === 1 ? 'is' : 'are'} also logged for this day — see <a href="#/log">the log</a>.</p>` : ''}
-      ${!planned.length && !draft.fromTarget && draft.day !== 'X' ? `<p class="notice">The plan has no exercises for day ${esc(draft.day)} yet. Add them below, or fill in <a href="#/plan">the plan</a>.</p>` : ''}
+      ${ctx.offline ? '<div class="workout-offline"><span>Offline · keep logging. Reconnect to finish.</span><button class="btn btn-small" id="retry-connection">Retry</button></div>' : ''}
+      ${guidance ? `<details class="workout-context"><summary>${/Targets expired/.test(guidance) ? 'Targets expired' : draft.fromTarget ? 'Reviewed targets' : 'Plan guidance'}</summary>${guidance}</details>` : ''}
+      ${editing && !autoLoaded ? `<p class="workout-hint">Correcting the session logged on ${esc(fmtDate(editing.date))}.</p>` : ''}
+      ${autoLoaded ? `<p class="workout-hint">Continuing the session logged for ${esc(fmtDate(draft.date))}.</p>` : ''}
+      ${imported.length ? `<p class="workout-hint">${imported.length} imported ${imported.length === 1 ? 'activity' : 'activities'} (${esc(imported[0].src)}) — <a href="#/log">view in log</a>.</p>` : ''}
+
+      <div class="workout-list-head"><h2>Exercises</h2><span>${active < 0 ? 'Tap to log' : `Exercise ${active + 1} of ${draft.cards.length}`}</span></div>
 
       <div id="cards">${draft.cards.map(cardHTML).join('')}</div>
+      ${!draft.cards.length ? `<div class="workout-empty"><strong>Make it your session.</strong><p>${!planned.length && draft.day !== 'X' ? `The plan has no exercises for day ${esc(draft.day)} yet.` : 'Add an exercise to start logging.'}</p></div>` : ''}
 
       <div class="add-ex">
-        <button type="button" class="btn" id="add-ex">＋ Add exercise</button>
+        <button type="button" class="btn" id="add-ex" ${ctx.offline ? 'disabled' : ''}>＋ Add exercise</button>
       </div>
 
-      <div class="grid-2 session-meta">
-        <div>
-          <label for="duration">Duration (min)</label>
-          <input id="duration" inputmode="numeric" value="${esc(draft.duration_min)}" placeholder="55">
+      <details class="session-details" ${draft.detailsOpen ? 'open' : ''}>
+        <summary>Session details <span>Date, notes &amp; more</span></summary>
+        <div class="grid-2 session-meta">
+          <div>
+            <label for="date">Date</label>
+            <input type="date" id="date" value="${esc(draft.date)}" ${ctx.offline ? 'disabled' : ''}>
+          </div>
+          <div>
+            <label for="day">Workout</label>
+            <select id="day" aria-label="Rotation day" ${ctx.offline ? 'disabled' : ''}>
+              ${letters.map((l) => `<option value="${esc(l)}" ${l === draft.day ? 'selected' : ''}>Day ${esc(l)}</option>`).join('')}
+              <option value="X" ${draft.day === 'X' ? 'selected' : ''}>Off-plan</option>
+            </select>
+          </div>
+          <div>
+            <label for="duration">Duration (min)</label>
+            <input id="duration" inputmode="numeric" value="${esc(draft.duration_min)}" placeholder="Optional">
+          </div>
+          <div>
+            <label for="notes">Notes</label>
+            <input id="notes" value="${esc(draft.notes)}" placeholder="How it felt">
+          </div>
         </div>
-        <div>
-          <label for="notes">Notes</label>
-          <input id="notes" value="${esc(draft.notes)}" placeholder="How it felt">
-        </div>
-      </div>
+        <button class="link danger" id="reset">${autoLoaded ? 'Discard changes' : editing ? 'Cancel edit' : 'Discard draft'}</button>
+      </details>
 
-      <div class="actions">
-        <button class="btn" id="reset">${autoLoaded ? 'Reload' : editing ? 'Cancel edit' : 'Reset'}</button>
-        <button class="btn btn-primary" id="save">${editing ? 'Save changes' : 'Save session'}</button>
+      <div class="workout-dock no-print">
+        <p id="draft-status" class="draft-status" role="status" aria-live="polite"></p>
+        <button class="btn btn-primary" id="save" ${draft.cards.length && !ctx.offline ? '' : 'disabled'}>${editing ? 'Save changes' : 'Finish workout'} <span aria-hidden="true">↗</span></button>
       </div>
     </section>`;
 
+  updateDraftStatus(root);
   wire(root, ctx);
 }
 
@@ -277,33 +390,43 @@ function cardHTML(card, i) {
     : 'No previous session logged';
 
   return `
-    <article class="ex-card${card.fromTarget ? ' from-target' : ''}${card.collapsed ? ' collapsed' : ''}" data-card="${i}">
+    <article class="ex-card${card.fromTarget ? ' from-target' : ''}${card.collapsed ? ' collapsed' : ''}" data-card="${i}" aria-label="${esc(exerciseName(card.ex))}">
       <header>
         <h2><button type="button" class="fold" data-act="toggle-card" aria-expanded="${!card.collapsed}">
-          <span class="chev" aria-hidden="true">${card.collapsed ? '▸' : '▾'}</span>
-          <span class="fold-name">${esc(exerciseName(card.ex))}</span>
-          ${card.fromTarget ? '<span class="badge">target</span>' : ''}
-          ${card.collapsed ? `<span class="fold-summary">${esc(foldSummary(card))}</span>` : ''}
+          <span class="ex-index" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+          <span class="ex-title"><span class="fold-name">${esc(exerciseName(card.ex))}</span><span class="fold-summary">${esc(card.collapsed ? foldSummary(card) : `${card.sets.length} ${card.mode === 'cardio' ? 'legs' : 'sets'} · ${card.mode === 'cardio' ? 'Distance & time' : card.mode === 'secs' ? 'Timed sets' : 'Weight & reps'}`)}</span></span>
+          <span class="chev" aria-hidden="true">${card.collapsed ? '+' : '−'}</span>
         </button></h2>
-        <button class="icon-btn" data-act="del-card" title="Remove exercise" aria-label="Remove ${esc(exerciseName(card.ex))}">×</button>
       </header>
-      <p class="meta">
-        ${card.target ? `<span class="target">${esc(card.target)}</span>` : ''}
-        <span class="basis">${esc(card.basis)}</span>
-        ${card.increment ? `<span class="inc">+${esc(card.increment)} kg steps</span>` : ''}
-      </p>
-      <p class="prev">${esc(prev)}</p>
-      ${card.note ? `<p class="warmup">${esc(card.note)}</p>` : ''}
-      ${card.warmup ? `<p class="warmup">Warm-up: ${esc(card.warmup)}</p>` : ''}
-      <div class="sets">
-        ${card.sets.map((s, j) => setHTML(s, j, card.mode, bodyweight)).join('')}
-      </div>
-      <div class="card-actions">
-        <button class="btn btn-small" data-act="add-set">${card.mode === 'cardio' ? 'Add leg' : 'Add set'}</button>
-        ${card.mode === 'cardio' ? '' : `<button class="btn btn-small" data-act="toggle-units">${card.mode === 'secs' ? 'Use reps' : 'Use seconds'}</button>`}
+      <div class="ex-body">
+        <div class="set-labels" aria-hidden="true"><span>${card.mode === 'cardio' ? 'Leg' : 'Set'}</span><span>${card.mode === 'cardio' ? 'km' : bodyweight ? '+ kg' : 'kg'}</span><span>${card.mode === 'cardio' ? 'min' : card.mode === 'secs' ? 'sec' : 'reps'}</span><span></span></div>
+        <div class="sets">
+          ${card.sets.map((s, j) => setHTML(s, j, card.mode, bodyweight)).join('')}
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-small" data-act="add-set">＋ ${card.mode === 'cardio' ? 'Add leg' : 'Add set'}</button>
+          <button class="btn btn-small next-exercise" data-act="next-card">${i < draft.cards.length - 1 ? 'Next exercise →' : 'Back to overview ↑'}</button>
+        </div>
+        <details class="exercise-details" ${card.detailsOpen ? 'open' : ''}>
+          <summary>Last time &amp; guidance</summary>
+          <p class="meta">
+            ${card.target ? `<span class="target">${esc(card.target)}</span>` : ''}
+            <span class="basis">${esc(card.basis)}</span>
+            ${card.increment ? `<span class="inc">+${esc(card.increment)} kg steps</span>` : ''}
+          </p>
+          <p class="prev">${esc(prev)}</p>
+          ${card.note ? `<p class="warmup">${esc(card.note)}</p>` : ''}
+          ${card.warmup ? `<p class="warmup">Warm-up: ${esc(card.warmup)}</p>` : ''}
+          <div class="exercise-tools">
+            ${card.mode === 'cardio' ? '' : `<button class="btn btn-small" data-act="toggle-units">${card.mode === 'secs' ? 'Use reps' : 'Use seconds'}</button>`}
+            <button class="link danger" data-act="del-card" aria-label="Remove ${esc(exerciseName(card.ex))}">Remove exercise</button>
+          </div>
+        </details>
       </div>
     </article>`;
 }
+
+const inputValue = (s, key, fallback = s[key]) => esc(s.raw?.[key] ?? fallback ?? '');
 
 function setHTML(s, j, mode, bodyweight) {
   // Cardio is entered in minutes because that is how it is remembered; it is
@@ -312,11 +435,11 @@ function setHTML(s, j, mode, bodyweight) {
     return `
       <div class="set" data-set="${j}">
         <span class="set-n">${j + 1}</span>
-        <input class="km" inputmode="decimal" placeholder="km" value="${s.km ?? ''}" aria-label="Distance in kilometres, leg ${j + 1}">
-        <input class="min" inputmode="decimal" placeholder="min" value="${s.secs === undefined ? '' : Math.round((s.secs / 60) * 10) / 10}" aria-label="Minutes, leg ${j + 1}">
+        <input class="km" inputmode="decimal" placeholder="km" value="${inputValue(s, 'km')}" aria-label="Distance in kilometres, leg ${j + 1}">
+        <input class="min" inputmode="decimal" placeholder="min" value="${inputValue(s, 'min', s.secs === undefined ? '' : Math.round((s.secs / 60) * 10) / 10)}" aria-label="Minutes, leg ${j + 1}">
         <button class="icon-btn" data-act="more" aria-expanded="false" aria-label="More options, leg ${j + 1}">⋯</button>
         <div class="set-more" hidden>
-          <label>RPE <input class="rpe" inputmode="decimal" value="${s.rpe ?? ''}" placeholder="1–10"></label>
+          <label>RPE <input class="rpe" inputmode="decimal" value="${inputValue(s, 'rpe')}" placeholder="1–10"></label>
           <button class="btn btn-small btn-danger" data-act="del-set">Remove</button>
         </div>
       </div>`;
@@ -324,13 +447,13 @@ function setHTML(s, j, mode, bodyweight) {
   return `
     <div class="set" data-set="${j}">
       <span class="set-n">${j + 1}</span>
-      <input class="kg" inputmode="decimal" placeholder="${bodyweight ? '+kg' : 'kg'}" value="${s.kg ?? ''}" aria-label="Weight, set ${j + 1}">
+      <input class="kg" inputmode="decimal" placeholder="${bodyweight ? '+kg' : 'kg'}" value="${inputValue(s, 'kg')}" aria-label="Weight, set ${j + 1}">
       ${mode === 'secs'
-        ? `<input class="secs" inputmode="numeric" placeholder="sec" value="${s.secs ?? ''}" aria-label="Seconds, set ${j + 1}">`
-        : `<input class="reps" inputmode="numeric" placeholder="reps" value="${s.reps ?? ''}" aria-label="Reps, set ${j + 1}">`}
+        ? `<input class="secs" inputmode="numeric" placeholder="sec" value="${inputValue(s, 'secs')}" aria-label="Seconds, set ${j + 1}">`
+        : `<input class="reps" inputmode="numeric" placeholder="reps" value="${inputValue(s, 'reps')}" aria-label="Reps, set ${j + 1}">`}
       <button class="icon-btn" data-act="more" aria-expanded="false" aria-label="More options, set ${j + 1}">⋯</button>
       <div class="set-more" hidden>
-        <label>RPE <input class="rpe" inputmode="decimal" value="${s.rpe ?? ''}" placeholder="1–10"></label>
+        <label>RPE <input class="rpe" inputmode="decimal" value="${inputValue(s, 'rpe')}" placeholder="1–10"></label>
         <label class="check"><input type="checkbox" class="fail" ${s.to_failure ? 'checked' : ''}> to failure</label>
         <button class="btn btn-small btn-danger" data-act="del-set">Remove set</button>
       </div>
@@ -340,7 +463,19 @@ function setHTML(s, j, mode, bodyweight) {
 /** What the bar shows while folded: the sets as they stand, or the plan target. */
 const foldSummary = (card) => {
   const filled = card.sets.filter((s) => s.reps !== undefined || s.secs !== undefined || s.km !== undefined);
-  if (filled.length) return filled.map(setSummary).join(', ');
+  if (filled.length) {
+    const summaries = filled.map(setSummary);
+    const count = `${filled.length} ${card.mode === 'cardio' ? (filled.length === 1 ? 'leg' : 'legs') : (filled.length === 1 ? 'set' : 'sets')}`;
+    if (new Set(summaries).size === 1) return `${count} · ${summaries[0]}`;
+    if (card.mode !== 'cardio') {
+      const weights = filled.map((s) => s.kg).filter((kg) => typeof kg === 'number');
+      const low = Math.min(...weights), high = Math.max(...weights);
+      const load = weights.length ? `${low === high ? low : `${low}–${high}`} kg · ` : '';
+      return `${count} · ${load}${filled.map((s) => s.reps ?? s.secs).join('/')} ${card.mode === 'secs' ? 'sec' : 'reps'}`;
+    }
+    return `${count} · ${summaries.join(' / ')}`;
+  }
+  if (card.mode === 'secs') return `${card.sets.length} timed ${card.sets.length === 1 ? 'set' : 'sets'}`;
   return card.target || `${card.sets.length} ${card.sets.length === 1 ? 'set' : 'sets'}`;
 };
 
@@ -358,9 +493,11 @@ function readForm(root) {
   draft.day = root.querySelector('#day').value;
   draft.duration_min = root.querySelector('#duration').value;
   draft.notes = root.querySelector('#notes').value;
+  draft.detailsOpen = root.querySelector('.session-details').open;
 
   root.querySelectorAll('.ex-card').forEach((cardEl) => {
     const card = draft.cards[Number(cardEl.dataset.card)];
+    card.detailsOpen = cardEl.querySelector('.exercise-details').open;
     card.sets = [...cardEl.querySelectorAll('.set')].map((setEl, j) => {
       // The wearable's HR summary has no input field — an edit must carry it
       // through untouched rather than silently stripping it from the record.
@@ -375,18 +512,59 @@ function readForm(root) {
         hr_max: prev.hr_max,
         rpe: numOrUndef(setEl.querySelector('.rpe')?.value),
         to_failure: setEl.querySelector('.fail')?.checked || undefined,
+        raw: Object.fromEntries([...setEl.querySelectorAll('input:not([type="checkbox"])')].map((input) => [input.className, input.value])),
       };
     });
   });
 }
 
 function wire(root, ctx) {
-  const repaint = () => paint(root, ctx);
+  // The keyboard and fixed finish bar both reduce the useful phone viewport.
+  // Keep the focused field above them without repainting or stealing focus.
+  const keepInputVisible = () => {
+    const input = document.activeElement;
+    if (!root.contains(input) || !input.matches('.today input, .today select')) return;
+    const viewport = window.visualViewport;
+    const rect = input.getBoundingClientRect();
+    const top = Math.max(document.getElementById('header')?.getBoundingClientRect().bottom || 0, viewport?.offsetTop || 0) + 12;
+    const bottom = Math.min(root.querySelector('.workout-dock')?.getBoundingClientRect().top ?? window.innerHeight,
+      viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 12;
+    if (rect.top < top || rect.bottom > bottom) input.scrollIntoView({ block: 'center', behavior: 'instant' });
+  };
+  const afterLayout = () => window.requestAnimationFrame ? window.requestAnimationFrame(keepInputVisible) : keepInputVisible();
+  root.querySelector('.today').addEventListener('focusin', afterLayout);
+  removeKeyboardListener?.();
+  window.visualViewport?.addEventListener('resize', afterLayout);
+  removeKeyboardListener = () => window.visualViewport?.removeEventListener('resize', afterLayout);
+  root.querySelector('#retry-connection')?.addEventListener('click', () => ctx.retry?.());
+  const repaint = (changed = false) => {
+    if (changed) draft.dirty = true;
+    persistDraft();
+    paint(root, ctx);
+  };
+  const openCard = (index) => {
+    draft.cards.forEach((card, i) => { card.collapsed = i !== index; });
+    repaint();
+    const target = root.querySelector(`[data-card="${Math.max(0, index)}"] .fold`);
+    target?.focus({ preventScroll: true });
+    target?.closest('.ex-card').scrollIntoView({ block: 'start', behavior: 'instant' });
+  };
 
-  // Anything the owner types marks the draft dirty. Pre-filled suggestions do
-  // not count — otherwise switching day would never reload the plan's exercises.
-  root.querySelector('#cards').addEventListener('input', () => {
+  // Capture the value now, not only when another button is tapped. Do not
+  // repaint on input: that would dismiss the phone keyboard and move its caret.
+  root.querySelector('.today').addEventListener('input', (e) => {
+    if (saving || e.target.matches('#date, #day')) return;
+    readForm(root);
     draft.dirty = true;
+    persistDraft();
+    updateDraftStatus(root);
+  });
+  root.querySelector('.today').addEventListener('change', (e) => {
+    if (saving || !e.target.matches('input[type="checkbox"]')) return;
+    readForm(root);
+    draft.dirty = true;
+    persistDraft();
+    updateDraftStatus(root);
   });
 
   root.querySelector('#day').addEventListener('change', async (e) => {
@@ -397,7 +575,7 @@ function wire(root, ctx) {
     // must not touch the exercises — only a fresh draft reloads from the plan.
     if (editing) {
       draft.day = day;
-      repaint();
+      repaint(true);
       return;
     }
     if (draft.dirty && !(await confirmAction(`Switch to day ${day}? The sets you have entered will be replaced.`, { okLabel: 'Switch' }))) {
@@ -406,6 +584,7 @@ function wire(root, ctx) {
       return;
     }
     draft = buildDraft(day, draft.date);
+    draft.detailsOpen = true;
     repaint();
   });
 
@@ -415,16 +594,19 @@ function wire(root, ctx) {
     // start a fresh draft for it.
     if (editing && !autoLoaded) {
       readForm(root);
-      repaint();
+      repaint(true);
       return;
     }
     const previous = draft.date;
     const date = e.target.value;
     if (!date || date === previous) return;
+    // Keep this date's draft in its own slot before opening a different day.
+    e.target.value = previous;
     readForm(root);
-    if (draft.dirty && !(await confirmAction(`Open ${fmtDate(date)}? The unsaved changes here will be discarded.`, { okLabel: 'Open' }))) {
-      draft.date = previous;
-      e.target.value = previous;
+    persistDraft();
+    if (localStatus === 'error') {
+      updateDraftStatus(root);
+      toast('This draft could not be saved on your phone. Finish or discard it before changing dates.', 'error', 6000);
       return;
     }
     try {
@@ -434,7 +616,8 @@ function wire(root, ctx) {
       ctx.handleError(err);
       return;
     }
-    initDraftForDate(date);
+    if (!restoreDraft(`date:${date}`)) initDraftForDate(date);
+    draft.detailsOpen = true;
     repaint();
   });
 
@@ -443,10 +626,12 @@ function wire(root, ctx) {
     if (!id) return;
     readForm(root);
     draft.cards.push(cardAdHoc(id));
-    repaint();
+    draft.dirty = true;
+    openCard(draft.cards.length - 1);
   });
 
   on(root, 'click', '[data-act]', async (e, btn) => {
+    if (!root.querySelector('.today') || saving) return;
     const act = btn.dataset.act;
     const cardEl = btn.closest('.ex-card');
     const card = cardEl ? draft.cards[Number(cardEl.dataset.card)] : null;
@@ -466,42 +651,64 @@ function wire(root, ctx) {
           : card.mode === 'secs' ? { secs: last.secs }
             : { kg: last.kg, reps: last.reps },
       );
-      repaint();
+      repaint(true);
     } else if (act === 'del-set') {
       const j = Number(btn.closest('.set').dataset.set);
       card.sets.splice(j, 1);
       if (!card.sets.length) card.sets.push({});
-      repaint();
+      repaint(true);
     } else if (act === 'toggle-card') {
-      card.collapsed = !card.collapsed;
-      repaint();
+      openCard(card.collapsed ? Number(cardEl.dataset.card) : -1);
+    } else if (act === 'next-card') {
+      const next = Number(cardEl.dataset.card) + 1;
+      openCard(next < draft.cards.length ? next : -1);
     } else if (act === 'del-card') {
       draft.cards.splice(Number(cardEl.dataset.card), 1);
-      repaint();
+      repaint(true);
     } else if (act === 'toggle-units') {
       card.mode = card.mode === 'secs' ? 'reps' : 'secs';
       card.sets = card.sets.map(() => ({}));
-      repaint();
+      repaint(true);
     }
   });
 
   root.querySelector('#reset').addEventListener('click', async () => {
     const msg = editing ? 'Discard these changes?' : 'Discard this session draft?';
     if (!(await confirmAction(msg, { danger: true, okLabel: 'Discard' }))) return;
+    try {
+      deleteWorkoutDraft(draftId);
+    } catch {
+      toast('The saved draft could not be removed. Please try again.', 'error');
+      return;
+    }
     editing = null;
     autoLoaded = false;
-    initDraftForDate(todayISO());
-    repaint();
+    if (!restoreDraft(`date:${todayISO()}`)) initDraftForDate(todayISO());
+    paint(root, ctx);
   });
 
   root.querySelector('#save').addEventListener('click', async () => {
+    if (saving || ctx.offline) return;
     readForm(root);
+    persistDraft();
+    updateDraftStatus(root);
+    const invalid = [...root.querySelectorAll('.set input:not([type="checkbox"]), #duration')]
+      .find((input) => input.value.trim() && numOrUndef(input.value) === undefined);
+    if (invalid) {
+      toast('Please enter a number in each filled field.', 'error');
+      return;
+    }
     const session = toSession(draft);
     const errors = validateSession(session, { exerciseIds: new Set(state.exercises.keys()), sourceIds: new Set(state.sources.keys()) });
     if (errors.length) {
       toast(errors[0], 'error', 5000);
       return;
     }
+    const submittedDraft = draft;
+    const submittedId = draftId;
+    saving = true;
+    root.querySelectorAll('.today input, .today select, .today button').forEach((el) => { el.disabled = true; });
+    updateDraftStatus(root);
     setBusy(true);
     try {
       if (editing) {
@@ -513,12 +720,20 @@ function wire(root, ctx) {
         await saveSession(session);
         toast(`Saved — ${fmtDate(session.date)} day ${session.day}.`);
       }
-      draft = null;
+      try {
+        deleteWorkoutDraft(submittedId);
+      } catch {
+        toast('Workout saved to your log, but its local draft could not be removed.', 'warn', 6000);
+      }
+      if (draft === submittedDraft) draft = null;
       ctx.navigate('log');
     } catch (err) {
       ctx.handleError(err);
     } finally {
+      saving = false;
       setBusy(false);
+      root.querySelectorAll('.today input, .today select, .today button').forEach((el) => { el.disabled = false; });
+      updateDraftStatus(root);
     }
   });
 }

@@ -12,7 +12,7 @@ import { loadRegistries, state } from './store.js';
 import { toast, setBusy } from './ui.js';
 
 import renderSetup from './views/setup.js';
-import renderToday from './views/today.js';
+import renderToday, { renderSavedWorkout } from './views/today.js';
 import renderPlan from './views/plan.js';
 import renderProgress from './views/progress.js';
 import renderLog from './views/log.js';
@@ -66,6 +66,16 @@ export function handleError(e) {
 
 let booting = false;
 
+function resumeAfterNetworkError(root, e) {
+  if (!(e instanceof TypeError || (e instanceof GitHubError && e.status >= 500))) return false;
+  if (!renderSavedWorkout(root, { navigate, handleError, retry: render })) return false;
+  document.body.classList.add('ready');
+  document.body.dataset.route = 'today';
+  renderNav('today');
+  root.querySelector('.ex-card:not(.collapsed)')?.scrollIntoView({ block: 'start' });
+  return true;
+}
+
 export async function render() {
   const root = view();
 
@@ -86,6 +96,7 @@ export async function render() {
     } catch (e) {
       booting = false;
       setBusy(false);
+      if (resumeAfterNetworkError(root, e)) return;
       handleError(e);
       return;
     }
@@ -101,9 +112,12 @@ export async function render() {
   try {
     await ROUTES[route].render(root, { navigate, handleError });
   } catch (e) {
+    if (route === 'today' && resumeAfterNetworkError(root, e)) return;
     handleError(e);
   }
-  window.scrollTo(0, 0);
+  const activeExercise = route === 'today' && root.querySelector('.ex-card:not(.collapsed)');
+  if (activeExercise) activeExercise.scrollIntoView({ block: 'start' });
+  else window.scrollTo(0, 0);
 }
 
 window.addEventListener('hashchange', render);

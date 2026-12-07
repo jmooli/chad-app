@@ -226,6 +226,100 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .add-ex { margin: .8rem 0; }
 .session-meta { margin-top: 1rem; }
 
+/* A workout fits around one exercise. Folded cards keep their inputs in the
+   DOM; opening a different card never drops a partially typed set. */
+.today {
+  --workout-accent: #8ddbc7;
+  --workout-ink: #102b24;
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+.today [hidden] { display: none !important; }
+.workout-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem .15rem 1.15rem; }
+.workout-eyebrow { color: var(--workout-accent); font-size: .68rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; margin: 0 0 .35rem; }
+.workout-heading h1 { font-size: clamp(1.9rem, 7vw, 2.45rem); letter-spacing: -.055em; line-height: 1.1; margin: 0; }
+.workout-date { margin: .4rem 0 0; color: var(--muted); font-size: .82rem; }
+.workout-count { display: flex; flex-direction: column; align-items: flex-end; color: var(--muted); font-size: .7rem; }
+.workout-count strong { font-size: 1.8rem; font-weight: 500; letter-spacing: -.06em; color: var(--text); line-height: 1.15; }
+.workout-list-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .8rem .15rem .4rem; }
+.workout-list-head h2 { margin: 0; font-size: .83rem; font-weight: 600; }
+.workout-list-head > span { color: var(--muted); font-size: .72rem; }
+.workout-hint { color: var(--muted); font-size: .78rem; margin: .5rem .15rem; }
+.workout-offline { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .3rem .6rem; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); font-size: .78rem; }
+.workout-context { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 0 .8rem; font-size: .8rem; }
+.workout-context > summary, .session-details > summary, .exercise-details > summary { cursor: pointer; min-height: 44px; align-content: center; }
+.workout-context .notice { margin: 0 0 .75rem; font-size: .8rem; }
+.today .ex-card { padding: 0; margin: .5rem 0; border-radius: 16px; overflow: hidden; box-shadow: none; scroll-margin-top: 4.5rem; }
+.today .ex-card:not(.collapsed) { border-color: color-mix(in srgb, var(--workout-accent) 60%, var(--line)); box-shadow: 0 4px 24px rgba(0, 0, 0, .09); }
+.today .ex-card.from-target { border-left-width: 1px; }
+.today .ex-card h2 { font-size: .96rem; }
+.today .ex-card .fold { padding: .8rem; gap: .7rem; min-height: 76px; }
+.today .ex-index { display: grid; place-items: center; flex: none; width: 32px; height: 36px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.today .ex-card:not(.collapsed) .ex-index { background: var(--workout-accent); color: var(--workout-ink); }
+.today .ex-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .25rem; }
+.today .fold-name { white-space: normal; overflow-wrap: anywhere; letter-spacing: -.015em; line-height: 1.25; }
+.today .fold-summary { flex: none; text-align: left; font-size: .73rem; line-height: 1.35; }
+.today .chev { width: 22px; text-align: center; font-size: 1.2rem; font-weight: 400; }
+.today .ex-body { padding: 0 .8rem .75rem; }
+.today .collapsed .ex-body { display: none; }
+.today .set-labels, .today .set { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr) minmax(0, 1fr) 2.75rem; gap: .4rem; }
+.today .set-labels { text-align: center; font-size: .67rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: .1rem 0 .35rem; }
+.today .sets { gap: .4rem; margin: 0; }
+.today .set input { min-width: 0; height: 48px; background: var(--bg); border-color: transparent; border-radius: 10px; font-size: 1.12rem; font-weight: 550; }
+.today .set input:focus { border-color: var(--workout-accent); outline-color: var(--workout-accent); }
+.today input, .today select { scroll-margin-top: 5rem; scroll-margin-bottom: 6rem; }
+.today .set input::placeholder { color: var(--muted); font-weight: 400; font-size: .88rem; }
+.today .set-n { font-size: .73rem; }
+.today .icon-btn { min-height: 44px; min-width: 44px; border-color: transparent; background: transparent; }
+.today .set-more { background: var(--surface-2); border-radius: 10px; padding: .65rem; gap: .65rem; }
+.today .set-more input[type="checkbox"] { height: 20px; width: 20px; }
+.today .set-more input { font-size: 1rem; }
+.today .card-actions { display: flex; gap: .5rem; margin-top: .65rem; }
+.today .btn-small { min-height: 44px; border-radius: 10px; font-size: .8rem; padding: .4rem .65rem; }
+.today .card-actions .btn { flex: 1; }
+.today .next-exercise { color: var(--workout-accent); background: color-mix(in srgb, var(--workout-accent) 8%, var(--surface)); border-color: color-mix(in srgb, var(--workout-accent) 24%, var(--line)); }
+.exercise-details { border-top: 1px solid var(--line); margin-top: .75rem; color: var(--muted); font-size: .75rem; }
+.exercise-details .meta { margin-top: .25rem; }
+.exercise-tools { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .6rem; }
+.today .exercise-tools .link { min-height: 44px; font-size: .78rem; }
+.today .add-ex { margin: .65rem 0 1.1rem; }
+.today #add-ex { width: 100%; background: transparent; border-style: dashed; color: var(--muted); font-size: .85rem; border-radius: 12px; }
+.session-details { border-top: 1px solid var(--line); padding: .3rem .15rem; }
+.session-details > summary { font-size: .85rem; font-weight: 500; }
+.session-details > summary > span { float: right; font-weight: 400; color: var(--muted); font-size: .72rem; padding-top: .1rem; }
+.session-details .session-meta { margin-top: .6rem; }
+.session-details .grid-2 > div { min-width: 0; }
+.session-details input, .session-details select { min-width: 0; }
+.session-details #reset { min-height: 44px; font-size: .8rem; margin-top: .6rem; }
+.workout-empty { padding: 1.5rem 1rem; text-align: center; border: 1px dashed var(--line); border-radius: 16px; color: var(--muted); font-size: .85rem; }
+.workout-empty strong { color: var(--text); font-weight: 500; }
+.workout-empty p { margin-bottom: 0; }
+.workout-dock { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: min(100%, 780px); z-index: 20; display: flex; align-items: center; gap: .8rem; padding: .85rem max(.9rem, env(safe-area-inset-right)) calc(.85rem + env(safe-area-inset-bottom)) max(.9rem, env(safe-area-inset-left)); background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .07); }
+.workout-dock .btn-primary { flex: none; display: flex; justify-content: space-between; align-items: center; gap: .7rem; min-height: 48px; background: var(--workout-accent); border-color: var(--workout-accent); color: var(--workout-ink); font-size: .85rem; border-radius: 12px; padding: .6rem .9rem; box-shadow: none; }
+.workout-dock .btn-primary:disabled { opacity: .5; cursor: default; }
+.draft-status { flex: 1; min-width: 0; font-size: .72rem; line-height: 1.45; color: var(--muted); margin: 0; }
+.draft-status::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); margin-right: .4rem; vertical-align: 1px; }
+.draft-status[data-state="saved"]::before { background: var(--workout-accent); }
+.draft-status[data-state="error"] { color: var(--danger); }
+.draft-status[data-state="error"]::before { background: var(--danger); }
+body[data-route="today"] #toasts { bottom: calc(6rem + env(safe-area-inset-bottom)); }
+body[data-route="today"] #nav a.active { background: #8ddbc7; color: #102b24; }
+@media (prefers-color-scheme: light) {
+  .today { --workout-accent: #176f5e; --workout-ink: #fff; }
+  body[data-route="today"] #nav a.active { background: #176f5e; color: #fff; }
+}
+@media (max-width: 619px) {
+  #header { gap: .45rem; }
+  #nav { gap: .05rem; }
+  #nav a { display: flex; align-items: center; min-height: 44px; padding: .4rem .45rem; font-size: .78rem; }
+}
+@media (max-width: 359px) {
+  #header .brand { display: none; }
+}
+@media (min-width: 620px) {
+  .today { max-width: 600px; margin: 0 auto; }
+  .workout-dock { width: min(calc(100% - 2rem), 600px); }
+}
+
 /* --- plan --------------------------------------------------------------- */
 
 .plan-doc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem; box-shadow: var(--shadow); }

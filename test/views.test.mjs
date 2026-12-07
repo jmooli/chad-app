@@ -123,10 +123,12 @@ const ctx = { navigate: (r) => { globalThis.__nav = r; }, handleError: (e) => { 
 
 console.log('\nViews render');
 
-const setDay = (letter) => {
+const setDay = async (letter) => {
   const sel = view.querySelector('#day');
   sel.value = letter;
   sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  document.querySelector('.modal-back [data-act="ok"]')?.click();
+  await new Promise((r) => setTimeout(r, 10));
 };
 
 const today = await import(`${APP}/js/views/today.js`);
@@ -139,13 +141,15 @@ ok('proposes the next day in the rotation', view.querySelector('#day').value ===
 ok('a day with no planned exercises prompts instead of failing', /no exercises for day C/i.test(view.textContent));
 
 await attempt('switching to a populated day renders its cards', async () => {
-  setDay('A');
+  await setDay('A');
   if (view.querySelectorAll('.ex-card').length !== 2) throw new Error(`expected 2 cards, got ${view.querySelectorAll('.ex-card').length}`);
 });
 ok('prefills the progressed weight', view.querySelector('.ex-card .kg')?.value === '42.5', `got "${view.querySelector('.ex-card .kg')?.value}"`);
 ok('explains why it progressed', /\+2\.5 kg/.test(view.textContent));
 ok('shows what was done last time', /Last 12\.07/.test(view.textContent));
 ok('bodyweight movement gets a +kg placeholder', [...view.querySelectorAll('.kg')].some((i) => i.placeholder === '+kg'));
+ok('starts with a compact exercise overview', [...view.querySelectorAll('.ex-card')].every((c) => c.classList.contains('collapsed')));
+view.querySelector('[data-act="toggle-card"]').click();
 
 await attempt('adding a set works', async () => {
   const before = view.querySelectorAll('.ex-card .set').length;
@@ -174,11 +178,11 @@ await attempt('switching to seconds works', async () => {
   if (!view.querySelector('.ex-card .secs')) throw new Error('no seconds input');
 });
 await attempt('a timed exercise defaults to seconds from history', async () => {
-  setDay('B');
+  await setDay('B');
   if (!view.querySelector('.ex-card .secs')) throw new Error('plank did not default to seconds');
 });
 await attempt('saving a session writes one commit', async () => {
-  setDay('A');
+  await setDay('A');
   view.querySelectorAll('.ex-card')[0].querySelectorAll('.set').forEach((s, i) => {
     s.querySelector('.kg').value = '42.5';
     s.querySelector('.reps').value = '8';
@@ -219,10 +223,10 @@ await attempt("re-opening Today continues today's logged session", async () => {
 
 await attempt('day switch while continuing keeps the logged exercises', async () => {
   const before = view.querySelectorAll('.ex-card').length;
-  setDay('X');
+  await setDay('X');
   await new Promise((r) => setTimeout(r, 10));
   if (view.querySelectorAll('.ex-card').length !== before) throw new Error('logged exercises were replaced');
-  setDay('A');
+  await setDay('A');
   await new Promise((r) => setTimeout(r, 10));
 });
 
@@ -308,6 +312,11 @@ await attempt('tag chips still toggle after the form repaints', async () => {
 const progress = await import(`${APP}/js/views/progress.js`);
 await attempt('progress renders', async () => {
   await progress.default(view, ctx);
+  // The fixtures use fixed dates. Include them regardless of today's date.
+  const range = view.querySelector('#range-slider');
+  range.value = range.max;
+  range.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
   if (!view.querySelector('svg')) throw new Error('no chart');
 });
 ok('renders a chart per metric type', view.querySelectorAll('.metric-block').length === 2);
@@ -448,7 +457,7 @@ await attempt('the exercise picker opens, searches and dismisses', async () => {
   await today.default(view, ctx);
   await resetToday();
   if (/Edit session/.test(view.textContent)) throw new Error('reset did not leave edit mode');
-  setDay('X');
+  await setDay('X');
   view.querySelector('#add-ex').dispatchEvent(new window.Event('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 10));
   const back = document.querySelector('.picker-back');
@@ -595,7 +604,7 @@ FILES[`metrics/metrics-${YEAR}.json`] = { schema_version: 1, readings: [] };
 await attempt('today with no history at all', async () => {
   await today.default(view, ctx);
   if (!view.querySelector('#day')) throw new Error('view did not render');
-  setDay('A');
+  await setDay('A');
   if (!/No previous session logged/.test(view.textContent)) throw new Error('missing no-history state');
 });
 await attempt('log with nothing logged', async () => {
@@ -774,7 +783,7 @@ await attempt('expired targets fall back to the plan and say so', async () => {
   if (view.querySelector('.ex-card.from-target')) throw new Error('stale target cards rendered');
   if (/Reviewed target —/.test(view.textContent)) throw new Error('stale target banner rendered');
   // Plan fallback: day A squat progresses from the logged 3×8@50, not the stale 92.5.
-  setDay('A');
+  await setDay('A');
   await new Promise((r) => setTimeout(r, 10));
   if (!/Targets expired 1 day ago/.test(view.textContent)) throw new Error('expiry banner lost on day switch');
   if (view.querySelector('.ex-card.from-target')) throw new Error('stale target cards rendered on day A');

@@ -29,6 +29,7 @@ export default async function renderSettings(root, ctx) {
 
       <h2 class="section-head">This device</h2>
       <p class="muted">The access token is stored in this browser only. Fine-grained tokens expire after at most a year; when yours does, the app will ask for a new one.</p>
+      <p class="muted">Unfinished workouts are saved on this device as you type. Finishing or discarding a workout removes its draft. Removing your token keeps unfinished drafts for when you sign back in.</p>
       <div class="actions">
         <button class="btn" id="s-refresh">Reload data</button>
         <button class="btn btn-danger" id="s-signout">Remove token from this device</button>

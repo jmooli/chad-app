@@ -6,7 +6,7 @@
  * stale reading because the network was slow.
  */
 
-const VERSION = 'chad-shell-v4';
+const VERSION = 'chad-shell-v5';
 
 const SHELL = [
   './',
@@ -19,6 +19,7 @@ const SHELL = [
   './js/format.js',
   './js/schema.js',
   './js/store.js',
+  './js/workout-draft.js',
   './js/stats.js',
   './js/chart.js',
   './js/chartview.js',
