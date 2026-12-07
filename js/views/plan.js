@@ -6,7 +6,7 @@
 
 import { state, exerciseName, todayISO, targetsStatus, loadYears } from '../store.js';
 import { getFile, listDir } from '../github.js';
-import { esc } from '../ui.js';
+import { esc, pageHeading } from '../ui.js';
 import { fmtDate, fmtNum } from '../stats.js';
 
 export default async function renderPlan(root, { handleError }) {
@@ -18,7 +18,7 @@ export default async function renderPlan(root, { handleError }) {
 
   root.innerHTML = `
     <section class="plan">
-      <h1>Plan</h1>
+      ${pageHeading('Plan', 'Your program', 'Your workouts and current targets.')}
       ${targetsHTML(targetsStatus())}
       <div id="plan-body">${state.plan ? planHTML(state.plan, true) : '<p class="notice">No plan file found in the data repo.</p>'}</div>
 
@@ -75,8 +75,9 @@ function targetsHTML(ts) {
   }
 
   const specHTML = ({ spec, done }, i) => `
-    <article class="day-card${done ? ' target-done' : ''}">
-      <h3>${i + 1}. Day ${esc(spec.day)} ${done ? '<span class="badge badge-muted">done</span>' : i === ts.queue.findIndex((q) => !q.done) ? '<span class="badge">next</span>' : '<span class="badge badge-muted">queued</span>'}</h3>
+    <details name="reviewed-targets" class="day-card plan-day${done ? ' target-done' : ''}" ${i === ts.queue.findIndex((q) => !q.done) ? 'open' : ''}>
+      <summary><span class="day-index" aria-hidden="true">${i + 1}</span><span class="disclosure-copy"><span class="disclosure-title">Day ${esc(spec.day)}</span><span class="disclosure-hint">${spec.exercises.length} ${spec.exercises.length === 1 ? 'exercise' : 'exercises'}</span></span>${done ? '<span class="badge badge-muted">done</span>' : i === ts.queue.findIndex((q) => !q.done) ? '<span class="badge">next</span>' : '<span class="badge badge-muted">queued</span>'}<span class="disclosure-symbol" aria-hidden="true"></span></summary>
+      <div class="plan-day-body">
       <table class="plan-table">
         <tbody>
           ${spec.exercises.map((e) => `<tr>
@@ -88,7 +89,8 @@ function targetsHTML(ts) {
         </tbody>
       </table>
       ${spec.note ? `<p class="tl-note">${esc(spec.note)}</p>` : ''}
-    </article>`;
+      </div>
+    </details>`;
 
   return `
     <div class="plan-doc targets-doc">
@@ -122,10 +124,10 @@ function planHTML(plan, isCurrent) {
         </p>
       </div>
 
-      ${plan.rules?.length ? `<ul class="rules">${plan.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      ${plan.rules?.length ? `<details class="plan-rules"><summary>Training notes</summary><ul class="rules">${plan.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></details>` : ''}
 
       <div class="days">
-        ${Object.entries(plan.days || {}).map(([letter, day]) => dayHTML(letter, day)).join('')}
+        ${Object.entries(plan.days || {}).map(([letter, day]) => dayHTML(letter, day, isCurrent ? 'current-program' : 'archived-program')).join('')}
       </div>
     </div>`;
 }
@@ -155,9 +157,10 @@ function mealPlanHTML(p) {
   const datesMissing = !ended && (!p.review_date || !p.planned_end) && elapsed >= 14;
 
   return `
-    <div class="plan-doc meal-plan">
+    <details class="plan-doc meal-plan">
+      <summary class="meal-summary"><span class="disclosure-copy"><span class="disclosure-title">${esc(p.name)}</span><span class="disclosure-hint">${ended ? 'Earlier meal plan' : 'Recipe, routine & guardrails'}</span></span>${ended ? '<span class="badge badge-muted">ended</span>' : '<span class="badge">active</span>'}<span class="disclosure-symbol" aria-hidden="true"></span></summary>
+      <div class="meal-body">
       <div class="plan-head">
-        <h2>${esc(p.name)}</h2>
         <p class="meta">
           <span>started ${esc(fmtDate(p.started))}${ended ? '' : ` · day ${elapsed + 1}`}</span>
           ${ended ? '<span class="badge badge-muted">ended</span>' : '<span class="badge">active</span>'}
@@ -175,7 +178,8 @@ function mealPlanHTML(p) {
       ${stepsHTML('Guardrails', p.guardrails, false)}
 
       ${p.notes ? `<p class="tl-note">${esc(p.notes)}</p>` : ''}
-    </div>`;
+      </div>
+    </details>`;
 }
 
 function recipeHTML(r) {
@@ -215,11 +219,13 @@ function stepsHTML(heading, steps, numbered) {
     </article>`;
 }
 
-function dayHTML(letter, day) {
+function dayHTML(letter, day, group) {
   const list = day.exercises || [];
+  const sets = list.reduce((sum, ex) => sum + (Number(ex.sets) || 0), 0);
   return `
-    <article class="day-card">
-      <h3>Day ${esc(letter)}</h3>
+    <details name="${group}" class="day-card plan-day">
+      <summary><span class="day-index" aria-hidden="true">${esc(letter)}</span><span class="disclosure-copy"><span class="disclosure-title">Day ${esc(letter)}</span><span class="disclosure-hint">${list.length} ${list.length === 1 ? 'exercise' : 'exercises'}${sets ? ` · ${sets} sets` : ''}</span></span><span class="disclosure-symbol" aria-hidden="true"></span></summary>
+      <div class="plan-day-body">
       ${day._TODO ? `<p class="notice small">${esc(day._TODO)}</p>` : ''}
       ${list.length
         ? `<table class="plan-table">
@@ -238,5 +244,6 @@ function dayHTML(letter, day) {
              </tbody>
            </table>`
         : '<p class="muted">No exercises yet.</p>'}
-    </article>`;
+      </div>
+    </details>`;
 }

@@ -3,7 +3,7 @@
 import { getRepo, clearToken } from '../config.js';
 import { repoInfo } from '../github.js';
 import { invalidate, state } from '../store.js';
-import { esc, toast, confirmAction, setBusy } from '../ui.js';
+import { esc, toast, confirmAction, setBusy, pageHeading } from '../ui.js';
 
 export default async function renderSettings(root, ctx) {
   const { owner, repo, branch } = getRepo();
@@ -16,9 +16,10 @@ export default async function renderSettings(root, ctx) {
 
   root.innerHTML = `
     <section class="settings">
-      <h1>Settings</h1>
+      ${pageHeading('Settings', 'Your space', 'Your data and this device.')}
 
-      <h2 class="section-head">Data repository</h2>
+      <section class="settings-card">
+      <h2>Data repository</h2>
       <dl class="kv">
         <dt>Repository</dt><dd><a href="https://github.com/${esc(owner)}/${esc(repo)}" target="_blank" rel="noopener">${esc(owner)}/${esc(repo)}</a></dd>
         <dt>Branch</dt><dd>${esc(branch)}</dd>
@@ -26,20 +27,25 @@ export default async function renderSettings(root, ctx) {
         <dt>Exercises</dt><dd>${state.exercises.size}</dd>
         <dt>Metric types</dt><dd>${state.types.size}</dd>
       </dl>
+      </section>
 
-      <h2 class="section-head">This device</h2>
+      <section class="settings-card">
+      <h2>This device</h2>
       <p class="muted">The access token is stored in this browser only. Fine-grained tokens expire after at most a year; when yours does, the app will ask for a new one.</p>
       <p class="muted">Unfinished workouts are saved on this device as you type. Finishing or discarding a workout removes its draft. Removing your token keeps unfinished drafts for when you sign back in.</p>
       <div class="actions">
         <button class="btn" id="s-refresh">Reload data</button>
         <button class="btn btn-danger" id="s-signout">Remove token from this device</button>
       </div>
+      </section>
 
-      <h2 class="section-head">About</h2>
+      <section class="settings-card">
+      <h2>About</h2>
       <p class="muted">
         Data lives as plain JSON in a private GitHub repository — one commit per change, readable with nothing but a text editor.
         The schema is documented in <a href="https://github.com/${esc(owner)}/${esc(repo)}/blob/${esc(branch)}/README.md" target="_blank" rel="noopener">the data repo README</a>.
       </p>
+      </section>
     </section>`;
 
   root.querySelector('#s-refresh').addEventListener('click', async () => {

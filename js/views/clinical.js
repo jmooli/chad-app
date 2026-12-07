@@ -9,7 +9,7 @@
 import { state, loadYears, knownYears, allReadings, todayISO, dailyCountTypes, mealPlanById } from '../store.js';
 import { chartSVG, legendHTML, SERIES_COLORS } from '../chart.js';
 import { summarize, partOfDay, fmtNum, fmtDate, fmtDateTime } from '../stats.js';
-import { esc, download, csvCell, toast } from '../ui.js';
+import { esc, download, csvCell, toast, pageHeading, inlineChartSize, watchChartWidth } from '../ui.js';
 
 const view = { types: null, from: null, to: null, folded: new Set() };
 
@@ -49,11 +49,13 @@ function selectedReadings() {
 function paint(root, ctx) {
   const present = presentTypes();
   const readings = selectedReadings();
+  const chartSize = inlineChartSize(root);
 
   root.innerHTML = `
     <section class="clinical">
+      <div class="clinical-heading no-print">${pageHeading('Report', 'Your health', 'Choose what to review or share.')}</div>
       <div class="clinical-controls no-print">
-        <h1>Clinical report</h1>
+        <h2>Clinical report</h2>
         <div class="ctl-types">
           ${present.length
             ? present
@@ -80,16 +82,17 @@ function paint(root, ctx) {
           <h2>Health readings</h2>
           <p>${esc(fmtDate(view.from))} – ${esc(fmtDate(view.to))}</p>
           ${mealSummaryLines()}
-          <p class="unlock-hint no-print" hidden>Press and hold this heading to unlock</p>
+          <p class="unlock-hint no-print" ${document.body.classList.contains('locked') ? '' : 'hidden'}>Press and hold this heading to unlock</p>
         </header>
         ${view.types.size
-          ? [...view.types].map((id) => blockHTML(id, readings.filter((r) => r.type === id))).join('')
+          ? [...view.types].map((id) => blockHTML(id, readings.filter((r) => r.type === id), chartSize)).join('')
           : '<p class="muted">Select at least one measurement.</p>'}
         <footer class="report-foot">Self-recorded measurements. Generated ${esc(fmtDate(iso(new Date())))}.</footer>
       </article>
     </section>`;
 
   wire(root, ctx);
+  watchChartWidth(root, () => paint(root, ctx));
 }
 
 /**
@@ -129,15 +132,16 @@ function mealSummaryLines() {
  * in the DOM: print shows the complete report no matter what is folded when
  * the phone is handed over.
  */
-function blockHTML(typeId, readings) {
+function blockHTML(typeId, readings, chartSize) {
   const t = state.types.get(typeId);
   if (!t) return '';
   const folded = view.folded.has(typeId);
   const comps = t.shape === 'number' ? [null] : t.primary_series || Object.keys(t.shape);
 
   const head = `<h3><button type="button" class="fold" data-fold="${esc(typeId)}" aria-expanded="${!folded}">
-    <span class="chev" aria-hidden="true">${folded ? '▸' : '▾'}</span>${esc(t.name)} <span class="unit">(${esc(t.unit)})</span>
-    ${folded ? `<span class="fold-summary">${esc(foldLine(t, readings, comps))}</span>` : ''}
+    <span class="fold-copy"><span class="fold-label">${esc(t.name)} <span class="unit">(${esc(t.unit)})</span></span>
+    ${folded ? `<span class="fold-summary">${esc(foldLine(t, readings, comps))}</span>` : ''}</span>
+    <span class="chev" aria-hidden="true">${folded ? '+' : '−'}</span>
   </button></h3>`;
 
   if (!readings.length) {
@@ -155,9 +159,9 @@ function blockHTML(typeId, readings) {
       ${head}
       <div class="fold-body">
         ${chartSVG({
+          ...chartSize,
           series,
           unit: t.unit,
-          height: 260,
           refLines: typeId === 'bp' ? [{ y: 140, label: '140' }, { y: 90, label: '90' }] : [],
           // Axis pinned to the chosen period: the report claims to cover these
           // dates, so the chart must show them, sparse data or not.
@@ -216,15 +220,17 @@ function summaryHTML(typeId, t, readings, comps) {
   }
 
   return `
+    <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.name)} summary">
     <table class="summary-table">
       <thead><tr><th>Period</th><th>n</th><th class="num">Mean${comps[0] ? ` (${esc(comps.join('/'))})` : ''}</th><th class="num">Range</th></tr></thead>
       <tbody>${rows.join('')}</tbody>
-    </table>`;
+    </table></div>`;
 }
 
 function tableHTML(t, readings, comps) {
   const dec = t.decimals ?? 1;
   return `
+    <div class="table-scroll" role="region" tabindex="0" aria-label="${esc(t.name)} readings">
     <table class="reading-table">
       <thead><tr><th>Date</th><th class="num">${comps.map((c) => esc(c || 'Value')).join(' / ')}</th><th>Notes</th></tr></thead>
       <tbody>
@@ -237,7 +243,7 @@ function tableHTML(t, readings, comps) {
           })
           .join('')}
       </tbody>
-    </table>`;
+    </table></div>`;
 }
 
 /* --- interaction -------------------------------------------------------- */

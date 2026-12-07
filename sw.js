@@ -6,7 +6,7 @@
  * stale reading because the network was slow.
  */
 
-const VERSION = 'chad-shell-v5';
+const VERSION = 'chad-shell-v6';
 
 const SHELL = [
   './',

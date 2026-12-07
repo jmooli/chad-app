@@ -12,7 +12,7 @@ import { state, loadYears, knownYears, allSessions, allReadings, exerciseName, d
 import { chartSVG, legendHTML, SERIES_COLORS } from '../chart.js';
 import { openChartView } from '../chartview.js';
 import { aggregationFor, aggregate, summarize, estimated1RM, rollingBest, topSetKg, volume, distance, duration, pace, fmtPace, fmtNum, fmtDate } from '../stats.js';
-import { esc } from '../ui.js';
+import { esc, pageHeading, inlineChartSize, watchChartWidth } from '../ui.js';
 
 /**
  * Slider stops. Discrete named spans rather than a continuous scale: "3 months"
@@ -46,13 +46,14 @@ const rangeLabel = () => {
 
 /** Specs for the full-screen viewer, rebuilt on every body paint. */
 const chartSpecs = new Map();
+let chartSize = { width: 640, height: 240 };
 
 /** A folded chart is not rendered at all — the bar alone is enough to glance past it. */
 const foldHead = (key, label, summary) => {
   const folded = view.folded.has(key);
   return `<button type="button" class="fold" data-fold="${esc(key)}" aria-expanded="${!folded}">
-    <span class="chev" aria-hidden="true">${folded ? '▸' : '▾'}</span>${label}
-    ${folded && summary ? `<span class="fold-summary">${esc(summary)}</span>` : ''}
+    <span class="fold-copy"><span class="fold-label">${label}</span>${folded && summary ? `<span class="fold-summary">${esc(summary)}</span>` : ''}</span>
+    <span class="chev" aria-hidden="true">${folded ? '+' : '−'}</span>
   </button>`;
 };
 
@@ -89,16 +90,18 @@ function spanOf(points) {
 function paint(root, ctx) {
   root.innerHTML = `
     <section class="progress">
-      <div class="head-row">
-        <h1>Progress</h1>
-        <span class="range-label">${esc(rangeLabel())}</span>
+      ${pageHeading('Progress', 'Your trends', 'Training and health, over time.')}
+      <div class="range-panel">
+        <div class="range-heading"><label for="range-slider">Date range</label><span class="range-label">${esc(rangeLabel())}</span></div>
+        <input type="range" class="range-slider" id="range-slider" min="0" max="${STOPS.length - 1}" step="1"
+          value="${view.rangeIdx}" aria-label="Date range" aria-valuetext="${esc(rangeLabel())}">
+        <div class="range-endpoints" aria-hidden="true"><span>1 week</span><span>All data</span></div>
       </div>
-      <input type="range" class="range-slider" id="range-slider" min="0" max="${STOPS.length - 1}" step="1"
-        value="${view.rangeIdx}" aria-label="Date range" aria-valuetext="${esc(rangeLabel())}">
       <div id="progress-body"></div>
     </section>`;
 
   paintBody(root, ctx);
+  watchChartWidth(root, () => paintBody(root, ctx));
 
   // Live scrub: the slider sits outside the repainted body, so dragging is
   // never interrupted by its own re-render.
@@ -115,6 +118,7 @@ function paint(root, ctx) {
 }
 
 function paintBody(root, ctx) {
+  chartSize = inlineChartSize(root);
   const body = root.querySelector('#progress-body');
   const from = rangeStart();
   const sessions = allSessions().filter((s) => Date.parse(s.date + 'T12:00:00') >= from);
@@ -134,7 +138,8 @@ function paintBody(root, ctx) {
         <div class="stat"><span class="stat-n">${readings.length}</span><span class="stat-l">readings</span></div>
       </div>
 
-      <h2 class="section-head">${foldHead('lifts', 'Lifts', view.exercise ? exerciseName(view.exercise) : '')}</h2>
+      <section class="lift-panel">
+      <h2>${foldHead('lifts', 'Lifts', view.exercise ? exerciseName(view.exercise) : '')}</h2>
       ${view.folded.has('lifts') ? ''
         : lifts.length
           ? `<select id="lift-select" aria-label="Exercise">
@@ -142,6 +147,7 @@ function paintBody(root, ctx) {
              </select>
              <div id="lift-chart">${liftChartHTML(sessions, view.exercise)}</div>`
           : '<p class="muted">No sessions logged in this range.</p>'}
+      </section>
 
       <h2 class="section-head">Health metrics</h2>
       ${metricSections(readings) || '<p class="muted">No readings in this range.</p>'}`;
@@ -207,7 +213,7 @@ function liftChartHTML(sessions, exId) {
   const cur1rm = rolled.length ? rolled[rolled.length - 1].y : null;
   return `
     ${aggNote(mode, points.length)}
-    ${chartFig('lift', chartSVG({ series, unit: 'kg', xDomain: xDomain() }))}
+    ${chartFig('lift', chartSVG({ ...chartSize, series, unit: 'kg', xDomain: xDomain() }))}
     ${legendHTML(series)}
     <p class="stat-line">${points.length} session(s) · ${fmtNum(stats.first)} → ${fmtNum(stats.last)} kg · best ${fmtNum(stats.max)} kg${cur1rm !== null ? ` · est. 1RM ${fmtNum(cur1rm)} kg` : ''}</p>`;
 }
@@ -274,12 +280,12 @@ function cardioChartHTML(sessions, exId) {
     effHtml = `
       <h3>Aerobic efficiency <span class="unit">beats/km</span></h3>
       <p class="agg-note">avg heart rate × minutes ÷ km — falling at the same pace means a fitter engine</p>
-      ${chartFig('lift-eff', chartSVG({ series: effSeries, unit: 'beats/km', xDomain: xDomain() }))}`;
+      ${chartFig('lift-eff', chartSVG({ ...chartSize, series: effSeries, unit: 'beats/km', xDomain: xDomain() }))}`;
   }
 
   return `
     ${aggNote(mode, points.length)}
-    ${chartFig('lift', chartSVG({ series, unit: 'km', yZero: true, xDomain: xDomain() }))}
+    ${chartFig('lift', chartSVG({ ...chartSize, series, unit: 'km', yZero: true, xDomain: xDomain() }))}
     <p class="stat-line">
       ${points.length} outing(s) · ${fmtNum(totalKm, 1)} km total
       ${totalSecs ? ` · ${Math.round(totalSecs / 60)} min` : ''}
@@ -303,7 +309,7 @@ function repChartHTML(sessions, exId) {
   const rawSeries = [{ name: 'Total reps', color: SERIES_COLORS[2], points }];
   const series = rawSeries.map((s) => ({ ...s, points: aggregate(s.points, mode) }));
   chartSpecs.set('lift', { title: exerciseName(exId), unit: 'reps', series: rawSeries, yZero: true, xDomain: xDomain() });
-  return `${aggNote(mode, points.length)}${chartFig('lift', chartSVG({ series, unit: 'reps', yZero: true, xDomain: xDomain() }))}`;
+  return `${aggNote(mode, points.length)}${chartFig('lift', chartSVG({ ...chartSize, series, unit: 'reps', yZero: true, xDomain: xDomain() }))}`;
 }
 
 function metricSections(readings) {
@@ -368,7 +374,7 @@ function metricSections(readings) {
         <article class="metric-block">
           <h3>${foldHead(typeId, `${esc(t.name)} <span class="unit">${esc(t.unit)}</span>`, '')}</h3>
           ${aggNote(mode, rs.length)}
-          ${chartFig(typeId, chartSVG({ series, unit: t.unit, refLines: refLinesFor(typeId), bands, xDomain: xDomain() }))}
+          ${chartFig(typeId, chartSVG({ ...chartSize, series, unit: t.unit, refLines: refLinesFor(typeId), bands, xDomain: xDomain() }))}
           ${legendHTML(series)}
           ${bands ? `<p class="agg-note">Grey bars: ${esc(bands.name)} (0–${esc(bands.max)})${mode === 'raw' ? '' : ', averaged like the line'}</p>` : ''}
           <p class="stat-line">${rs.length} reading(s) · latest ${esc(fmtNum(stats.last, t.decimals ?? 1))} ${esc(t.unit)} · mean ${esc(fmtNum(stats.mean, t.decimals ?? 1))}</p>

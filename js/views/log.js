@@ -11,7 +11,7 @@ import {
   dailyCountTypes, dailyReadingFor, saveDailyCount, mealPlanById,
 } from '../store.js';
 import { validateReading, warnReading } from '../schema.js';
-import { esc, toast, setBusy, on, numOrUndef, confirmAction } from '../ui.js';
+import { esc, toast, setBusy, on, numOrUndef, confirmAction, pageHeading } from '../ui.js';
 import { fmtDate, fmtDateTime, fmtNum } from '../stats.js';
 import { loadForEdit } from './today.js';
 
@@ -28,17 +28,17 @@ function paint(root, ctx) {
 
   root.innerHTML = `
     <section class="log">
-      <h1>Log</h1>
+      ${pageHeading('Log', 'Your history', 'Training, health & daily habits.', { value: allSessions().length, label: allSessions().length === 1 ? 'workout' : 'workouts' })}
 
       ${countersHTML()}
 
       <details class="add-reading" ${items.length ? '' : 'open'}>
-        <summary>Add a health reading</summary>
+        <summary><span>Add a health reading</span><span class="disclosure-hint">Measurements &amp; notes</span></summary>
         <div id="reading-form"></div>
       </details>
 
-      <h2 class="section-head">History</h2>
-      ${items.length ? `<ul class="timeline">${items.map(itemHTML).join('')}</ul>` : '<p class="muted">Nothing logged yet.</p>'}
+      <h2 class="section-head">History <span class="section-caption">Latest first</span></h2>
+      ${items.length ? `<ul class="timeline">${items.map(itemHTML).join('')}</ul>` : '<div class="empty-state"><strong>Nothing logged yet.</strong><p>Finish a workout or add a health reading to see it here.</p></div>'}
     </section>`;
 
   paintReadingForm(root, ctx);
@@ -108,21 +108,21 @@ function itemHTML(item, i) {
     const s = item.data;
     return `
       <li class="tl tl-session" data-i="${i}">
-        <div class="tl-when">${esc(fmtDate(s.date))}</div>
+        <div class="tl-when"><time datetime="${esc(s.date)}">${esc(fmtDate(s.date))}</time><span>Workout</span></div>
         <div class="tl-body">
           <div class="tl-head">
-            <strong>Day ${esc(s.day)}</strong>
+            <strong>${s.day === 'X' ? 'Off-plan workout' : `Day ${esc(s.day)}`}</strong>
             ${s.duration_min ? `<span class="muted">${esc(s.duration_min)} min</span>` : ''}
-            <span class="tl-actions">
-              ${s.src ? `<span class="badge badge-muted">${esc(s.src)}</span>` : ''}
-              <button class="link" data-act="edit-session" data-i="${i}">Edit</button>
-              <button class="link danger" data-act="del-session" data-i="${i}">Delete</button>
-            </span>
+            ${s.src ? `<span class="badge badge-muted">${esc(s.src)}</span>` : ''}
           </div>
           <ul class="tl-ex">
-            ${s.exercises.map((e) => `<li><span class="ex">${esc(exerciseName(e.ex))}</span> <span class="sets">${esc(e.sets.map(setSummary).join(', '))}</span></li>`).join('')}
+            ${s.exercises.map((e) => `<li><span class="ex">${esc(exerciseName(e.ex))}</span> <span class="sets">${esc(setsSummary(e.sets))}</span></li>`).join('')}
           </ul>
           ${s.notes ? `<p class="tl-note">${esc(s.notes)}</p>` : ''}
+          <div class="tl-footer"><span>${s.exercises.length} ${s.exercises.length === 1 ? 'exercise' : 'exercises'}</span><span class="tl-actions">
+            <button class="link" data-act="edit-session" data-i="${i}" aria-label="Edit workout on ${esc(fmtDate(s.date))}">Edit</button>
+            <button class="link danger" data-act="del-session" data-i="${i}" aria-label="Delete workout on ${esc(fmtDate(s.date))}">Delete</button>
+          </span></div>
         </div>
       </li>`;
   }
@@ -131,20 +131,28 @@ function itemHTML(item, i) {
   const t = state.types.get(r.type);
   return `
     <li class="tl tl-reading" data-i="${i}">
-      <div class="tl-when">${esc(fmtDateTime(r.ts))}</div>
+      <div class="tl-when"><time datetime="${esc(r.ts)}">${esc(fmtDateTime(r.ts))}</time><span>Reading</span></div>
       <div class="tl-body">
         <div class="tl-head">
           <strong>${esc(t?.name || r.type)}</strong>
-          <span class="value">${esc(valueText(r, t))}</span>
           <span class="tl-actions">
             ${r.src !== 'manual' ? `<span class="badge badge-muted">${esc(r.src)}</span>` : ''}
-            <button class="link danger" data-act="del-reading" data-i="${i}">Delete</button>
+            <button class="link danger" data-act="del-reading" data-i="${i}" aria-label="Delete ${esc(t?.name || r.type)} reading on ${esc(fmtDateTime(r.ts))}">Delete</button>
           </span>
         </div>
+        <p class="reading-value">${esc(valueText(r, t))}</p>
         ${(r.tags || []).length ? `<p class="tl-tags">${r.tags.map((x) => `<span class="chip chip-static">${esc(x)}</span>`).join('')}</p>` : ''}
         ${r.note ? `<p class="tl-note">${esc(r.note)}</p>` : ''}
       </div>
     </li>`;
+}
+
+function setsSummary(sets) {
+  const summaries = sets.map(setSummary);
+  // Keep different loads, RPE and failure flags visible; only identical sets
+  // can be grouped without hiding what was logged.
+  return summaries.length > 1 && new Set(summaries).size === 1
+    ? `${summaries.length} sets · ${summaries[0]}` : summaries.join(', ');
 }
 
 const setSummary = (s) => {

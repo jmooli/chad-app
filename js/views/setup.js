@@ -5,7 +5,7 @@
 
 import { setToken, clearToken, setRepo, getRepo, DEFAULTS } from '../config.js';
 import { repoInfo, GitHubError } from '../github.js';
-import { esc, toast, setBusy } from '../ui.js';
+import { esc, toast, setBusy, pageHeading } from '../ui.js';
 
 export default function renderSetup(root, { onDone }) {
   const { owner, repo, branch } = getRepo();
@@ -14,7 +14,7 @@ export default function renderSetup(root, { onDone }) {
 
   root.innerHTML = `
     <section class="setup">
-      <h1>Chad</h1>
+      ${pageHeading('Chad', 'Personal training', '')}
       <p class="lede">Personal training and health log. Everything lives in a private GitHub repository; this page holds nothing until you unlock it.</p>
 
       ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}

@@ -43,9 +43,10 @@ function renderNav(active) {
   const nav = document.getElementById('nav');
   nav.innerHTML = Object.entries(ROUTES)
     .filter(([, r]) => !r.hidden)
-    .map(([key, r]) => `<a href="#/${key}" class="${key === active ? 'active' : ''}">${r.label}</a>`)
+    .map(([key, r]) => `<a href="#/${key}" class="${key === active ? 'active' : ''}" ${key === active ? 'aria-current="page"' : ''}>${r.label}</a>`)
     .join('');
   nav.hidden = false;
+  document.querySelector('.settings-link')?.setAttribute('aria-current', active === 'settings' ? 'page' : 'false');
 }
 
 /** Any 401 anywhere drops back to the setup screen with an explanation. */

@@ -3,6 +3,43 @@
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Shared heading for the app's compact mobile pages. All copy is escaped. */
+export function pageHeading(title, eyebrow, description, count = null) {
+  return `<div class="page-heading">
+    <div class="page-heading-copy">
+      <p class="page-eyebrow">${esc(eyebrow)}</p>
+      <h1>${esc(title)}</h1>
+      ${description ? `<p class="page-description">${esc(description)}</p>` : ''}
+    </div>
+    ${count ? `<div class="page-count"><strong>${esc(count.value)}</strong><span>${esc(count.label)}</span></div>` : ''}
+  </div>`;
+}
+
+/** Match inline charts to the page and card padding so phone labels stay legible. */
+export function inlineChartSize(root) {
+  const style = getComputedStyle(root);
+  const available = root.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - 28;
+  const width = available > 0 ? Math.max(240, Math.min(720, available)) : 640;
+  return { width, height: width < 500 ? 200 : 240 };
+}
+
+let chartWidthObserver;
+/** Redraw after rotation/resizing, but leave charts alone on height-only changes. */
+export function watchChartWidth(root, repaint) {
+  chartWidthObserver?.disconnect();
+  if (typeof ResizeObserver === 'undefined') return;
+  const section = root.firstElementChild;
+  let width = root.clientWidth;
+  const observer = new ResizeObserver(() => {
+    if (!section?.isConnected) { observer.disconnect(); return; }
+    if (root.clientWidth === width) return;
+    width = root.clientWidth;
+    repaint();
+  });
+  observer.observe(root);
+  chartWidthObserver = observer;
+}
+
 export function toast(message, kind = 'ok', ms = 3200) {
   const host = document.getElementById('toasts');
   const el = document.createElement('div');
